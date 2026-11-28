@@ -197,8 +197,9 @@ def create_booking(name, phone, email, address, event_id, ticket_count, method):
 
 
 # Find a booking by its ID and the customer's email (both must match), with its event, payments and tickets
+# Find a booking by its ID and the customer's email (both must match), with its event, payments and tickets
 def lookup_booking(booking_id, email):
-        found = read_data(
+    found = read_data(
         "SELECT booking_id, booking_status_code, booking_seat_count, booking_made_date, "
         "customer_name, customer_email, event_name, event_start_date, venue_name, "
         "event_start_date > NOW() AS is_upcoming "
