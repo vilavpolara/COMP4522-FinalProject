@@ -644,6 +644,26 @@ if manager_page == "Confirm cash payments":
                 st.rerun()
     st.stop()
 
+# ===================== MANAGER: REPORTS =====================
+# Each report is a database view that joins and summarizes several tables; the app only selects from it
+REPORT_VIEWS = {
+    "Event utilization": "report_event_utilization",
+    "Revenue by event type": "v_revenue_by_event_type",
+    "Event type demand": "report_event_type_demand",
+    "Venue demand": "report_venue_demand",
+    "Customer activity": "report_customer_activity",
+}
+
+if manager_page == "Reports":
+    st.header("Reports")
+    report_name = st.selectbox("Choose a report", list(REPORT_VIEWS.keys()))
+    st.caption(f"Source view: {REPORT_VIEWS[report_name]}")
+    report_rows = read_data(f"SELECT * FROM {REPORT_VIEWS[report_name]}")  # view names come from the fixed list above, never from user input
+    if not report_rows:
+        st.info("This report has no data yet.")
+    else:
+        st.dataframe(report_rows, width="stretch", hide_index=True)
+    st.stop()
 
 # ===================== MANAGER: EDIT TABLES =====================
 # Tables that use the generic insert/update/delete screens (Customers and Bookings have their own custom screens)
