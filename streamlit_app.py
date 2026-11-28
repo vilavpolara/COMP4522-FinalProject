@@ -100,14 +100,9 @@ CANCELLED_TICKET_STATUS = "CANCELLED"
 MAX_TICKETS_PER_BOOKING = 20
 
 
-# Seats still free for one event = venue capacity minus seats held by CONFIRMED and PENDING bookings
+# Seats still free for one event = venue capacity minus seats held by CONFIRMED and PENDING bookings (view v_event_availability)
 def seats_left(cur, event_id):
-    cur.execute(
-        "SELECT v.venue_seat_capacity - COALESCE((SELECT SUM(b.booking_seat_count) FROM customer_bookings b "
-        "WHERE b.event_id = e.event_id AND b.booking_status_code = ANY(%s)), 0) "
-        "FROM events e JOIN venues v ON v.venue_id = e.venue_id WHERE e.event_id = %s",
-        (SEAT_HOLDING_STATUSES, event_id),
-    )
+    cur.execute("SELECT available_seats FROM v_event_availability WHERE event_id = %s", (event_id,))
     return cur.fetchone()[0]
 
 
@@ -203,24 +198,20 @@ def create_booking(name, phone, email, address, event_id, ticket_count, method):
 
 # Find a booking by its ID and the customer's email (both must match), with its event, payments and tickets
 def lookup_booking(booking_id, email):
-    found = read_data(
-        "SELECT b.booking_id, b.booking_status_code, b.booking_seat_count, b.booking_made_date, "
-        "c.customer_name, c.customer_email, e.event_name, e.event_start_date, v.venue_name, "
-        "e.event_start_date > NOW() AS is_upcoming "
-        "FROM customer_bookings b "
-        "JOIN customers c ON c.customer_id = b.customer_id "
-        "JOIN events e ON e.event_id = b.event_id "
-        "JOIN venues v ON v.venue_id = e.venue_id "
-        "WHERE b.booking_id = %s AND LOWER(c.customer_email) = LOWER(%s)",
+        found = read_data(
+        "SELECT booking_id, booking_status_code, booking_seat_count, booking_made_date, "
+        "customer_name, customer_email, event_name, event_start_date, venue_name, "
+        "event_start_date > NOW() AS is_upcoming "
+        "FROM v_booking_details "
+        "WHERE booking_id = %s AND LOWER(customer_email) = LOWER(%s)",
         (booking_id, email),
     )
     if not found:
         return None
     booking = found[0]
     booking["payments"] = read_data(
-        "SELECT p.payment_date, m.payment_method_description, p.payment_amount, p.payment_status, p.transaction_reference "
-        "FROM payments p JOIN ref_payment_methods m ON m.payment_method_code = p.payment_method_code "
-        "WHERE p.booking_id = %s ORDER BY p.payment_date",
+        "SELECT payment_date, payment_method_description, payment_amount, payment_status, transaction_reference "
+        "FROM v_payment_details WHERE booking_id = %s ORDER BY payment_date",
         (booking_id,),
     )
     booking["tickets"] = read_data(
@@ -309,19 +300,11 @@ if not st.session_state["is_manager"]:
 
     # ---------- Upcoming events with venue, type, organizer, price and seats left, in one scrollable table ----------
     st.header("Upcoming events and venues")
+    # Upcoming events from the view v_upcoming_events; only events that haven't started yet are shown and bookable
     upcoming = read_data(
-        "SELECT e.event_id, e.event_name, t.event_type_description, e.event_start_date, e.event_end_date, "
-        "v.venue_name, v.venue_seat_capacity, o.organizer_name, e.ticket_price, "
-        "v.venue_seat_capacity - COALESCE(SUM(b.booking_seat_count) FILTER (WHERE b.booking_status_code = ANY(%s)), 0) AS seats_left "
-        "FROM events e "
-        "JOIN venues v ON v.venue_id = e.venue_id "
-        "JOIN ref_event_types t ON t.event_type_code = e.event_type_code "
-        "JOIN event_organizers o ON o.organizer_id = e.organizer_id "
-        "LEFT JOIN customer_bookings b ON b.event_id = e.event_id "
-        "WHERE e.event_start_date > NOW() "
-        "GROUP BY e.event_id, t.event_type_description, v.venue_name, v.venue_seat_capacity, o.organizer_name "
-        "ORDER BY e.event_start_date",
-        (SEAT_HOLDING_STATUSES,),
+        "SELECT event_id, event_name, event_type_description, event_start_date, event_end_date, "
+        "venue_name, venue_seat_capacity, organizer_name, ticket_price, available_seats AS seats_left "
+        "FROM v_upcoming_events WHERE event_start_date > NOW() ORDER BY event_start_date"
     )
 
     if not upcoming:
@@ -536,17 +519,9 @@ if manager_page == "Event fill rates":
     st.header("Event fill rates")
     st.caption("Seats used = CONFIRMED + PENDING bookings. Revenue = COMPLETED payments only.")
     fill = read_data(
-        "SELECT e.event_id, e.event_name, e.event_start_date, v.venue_name, v.venue_seat_capacity, "
-        "COALESCE(SUM(b.booking_seat_count) FILTER (WHERE b.booking_status_code = %s), 0) AS confirmed_seats, "
-        "COALESCE(SUM(b.booking_seat_count) FILTER (WHERE b.booking_status_code = %s), 0) AS pending_seats, "
-        "(SELECT COALESCE(SUM(p.payment_amount), 0) FROM payments p JOIN customer_bookings pb ON pb.booking_id = p.booking_id "
-        " WHERE pb.event_id = e.event_id AND p.payment_status = %s) AS revenue "
-        "FROM events e "
-        "JOIN venues v ON v.venue_id = e.venue_id "
-        "LEFT JOIN customer_bookings b ON b.event_id = e.event_id "
-        "GROUP BY e.event_id, v.venue_name, v.venue_seat_capacity "
-        "ORDER BY e.event_start_date",
-        (CONFIRMED_STATUS, BOOKING_STATUS, PAYMENT_STATUS),
+        "SELECT event_id, event_name, event_start_date, venue_name, venue_seat_capacity, "
+        "confirmed_seats, pending_seats, revenue "
+        "FROM v_event_fill_rates ORDER BY event_start_date"
     )
 
     if not fill:
@@ -596,14 +571,11 @@ if manager_page == "Confirm cash payments":
     st.header("Confirm cash payments")
     st.caption("Pending box-office payments. Confirming one completes the payment, confirms the booking and activates its tickets.")
     pending = read_data(
-        "SELECT p.payment_id, p.booking_id, c.customer_name, c.customer_email, e.event_name, e.event_start_date, "
-        "b.booking_seat_count, p.payment_amount, p.payment_date "
-        "FROM payments p "
-        "JOIN customer_bookings b ON b.booking_id = p.booking_id "
-        "JOIN customers c ON c.customer_id = b.customer_id "
-        "JOIN events e ON e.event_id = b.event_id "
-        "WHERE p.payment_method_code = %s AND p.payment_status = %s AND b.booking_status_code = %s "
-        "ORDER BY e.event_start_date, p.payment_id",
+        "SELECT payment_id, booking_id, customer_name, customer_email, event_name, event_start_date, "
+        "booking_seat_count, payment_amount, payment_date "
+        "FROM v_payment_details "
+        "WHERE payment_method_code = %s AND payment_status = %s AND booking_status_code = %s "
+        "ORDER BY event_start_date, payment_id",
         (CASH_METHOD, CASH_PAYMENT_STATUS, BOOKING_STATUS),
     )
 
