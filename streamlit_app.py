@@ -495,7 +495,7 @@ st.title("Event Booking System – Manager")
 show_flash()
 
 # Sidebar menu: choose a manager page
-manager_page = st.sidebar.radio("Manager page", ["Event fill rates", "Confirm cash payments", "Edit tables"])
+manager_page = st.sidebar.radio("Manager page", ["Event fill rates", "Reports", "Confirm cash payments", "Edit tables"])
 
 
 # Mark a box-office cash payment as paid in ONE transaction: payment COMPLETED (the trigger gives it a TXN- reference),
