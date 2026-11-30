@@ -98,6 +98,7 @@ CANCELLED_PAYMENT_STATUS = "CANCELLED"  # an unpaid cash booking that the custom
 TICKET_STATUS = "VALID"
 CANCELLED_TICKET_STATUS = "CANCELLED"
 MAX_TICKETS_PER_BOOKING = 20
+EXPIRY_GRACE_MINUTES = 5  # unpaid cash bookings expire this many minutes after their event starts
 
 
 # Seats still free for one event = venue capacity minus seats held by CONFIRMED and PENDING bookings (view v_event_availability)
@@ -514,7 +515,29 @@ def confirm_cash_payment(payment_id):
     finally:
         conn.close()
 
+# Run the stored procedure sp_expire_unpaid_bookings: PENDING (unpaid cash) bookings whose event started
+# more than grace_minutes ago become EXPIRED, their payment is CANCELLED, and the trigger cancels their tickets.
+# Returns how many bookings were expired, or None on failure.
+def expire_unpaid_bookings(grace_minutes):
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("CALL sp_expire_unpaid_bookings(%s, NULL)", (grace_minutes,))
+        expired_count = cur.fetchone()[0]
+        conn.commit()
+        return expired_count
+    except Exception as e:
+        conn.rollback()
+        st.error(f"Could not expire unpaid bookings, nothing was changed: {e}")
+        return None
+    finally:
+        conn.close()
 
+
+# Every time the manager area loads, expire unpaid cash bookings whose event has already started
+auto_expired = expire_unpaid_bookings(EXPIRY_GRACE_MINUTES)
+if auto_expired:
+    st.info(f"{auto_expired} unpaid cash booking(s) expired automatically because their event started.")
 # ===================== MANAGER: EVENT FILL RATES =====================
 if manager_page == "Event fill rates":
     st.header("Event fill rates")
@@ -564,6 +587,15 @@ if manager_page == "Event fill rates":
                 "Revenue ($)": st.column_config.NumberColumn("Revenue ($)", format="$%.2f"),
             },
         )
+            # Manual run of the stored procedure (it also runs automatically when the manager area loads)
+    st.subheader("Expire unpaid bookings")
+    st.caption(f"Cash bookings still unpaid {EXPIRY_GRACE_MINUTES} minutes after their event starts are expired: "
+               "the payment is cancelled and the tickets are cancelled by a trigger.")
+    if st.button("Run expiry now"):
+        expired_count = expire_unpaid_bookings(EXPIRY_GRACE_MINUTES)
+        if expired_count is not None:
+            st.session_state["flash"] = f"{expired_count} unpaid booking(s) expired."
+            st.rerun()
     st.stop()
 
 
