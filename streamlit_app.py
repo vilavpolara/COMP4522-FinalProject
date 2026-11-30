@@ -587,15 +587,6 @@ if manager_page == "Event fill rates":
                 "Revenue ($)": st.column_config.NumberColumn("Revenue ($)", format="$%.2f"),
             },
         )
-            # Manual run of the stored procedure (it also runs automatically when the manager area loads)
-    st.subheader("Expire unpaid bookings")
-    st.caption(f"Cash bookings still unpaid {EXPIRY_GRACE_MINUTES} minutes after their event starts are expired: "
-               "the payment is cancelled and the tickets are cancelled by a trigger.")
-    if st.button("Run expiry now"):
-        expired_count = expire_unpaid_bookings(EXPIRY_GRACE_MINUTES)
-        if expired_count is not None:
-            st.session_state["flash"] = f"{expired_count} unpaid booking(s) expired."
-            st.rerun()
     st.stop()
 
 
@@ -647,6 +638,15 @@ if manager_page == "Confirm cash payments":
             if reference:
                 st.session_state["flash"] = f"Payment confirmed for booking {by_id[pid]['booking_id']}. Transaction reference: {reference}"
                 st.rerun()
+               # Manual run of the stored procedure (it also runs automatically when the manager area loads)
+    st.subheader("Expire unpaid bookings")
+    st.caption(f"Cash bookings still unpaid {EXPIRY_GRACE_MINUTES} minutes after their event starts are expired: "
+               "the payment is cancelled and the tickets are cancelled by a trigger.")
+    if st.button("Run expiry now"):
+        expired_count = expire_unpaid_bookings(EXPIRY_GRACE_MINUTES)
+        if expired_count is not None:
+            st.session_state["flash"] = f"{expired_count} unpaid booking(s) expired."
+            st.rerun()
     st.stop()
 
 # ===================== MANAGER: REPORTS =====================
